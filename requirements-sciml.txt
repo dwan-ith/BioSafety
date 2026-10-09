@@ -1,0 +1,3 @@
+# Deprecated alias: requirements-sciml.txt was renamed to requirements-ml.txt.
+# This file will be removed in 0.4.0.
+-r requirements-ml.txt

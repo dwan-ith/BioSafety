@@ -1,0 +1,64 @@
+# GeneticToggle.jl — differentiable-simulation package for a synthetic toggle switch.
+#
+# Mirrors the Python `diffsim.model` canonical equations. Provides:
+#   * toggle_rhs! / toggle_F! — ODE + steady-state residuals
+#   * toggle_ode_problem — ODEProblem with stiffness-aware solver choice
+#   * toggle_two_start / toggle_ensemble — two-start + EnsembleProblem protocols
+#   * toggle_sde_ensemble — Chemical Langevin SDE ensemble
+#   * bifurcation_1d / bifurcation_2d — sequential + pseudo-arclength continuation
+#   * ude_train / ude_predict — neural-ODE regulatory-term learning
+#   * estimate_parameters — adjoint-based inverse problem
+#
+# The Python layer (diffsim/julia_bridge.py) calls the JSON entry points below.
+
+name = "GeneticToggle"
+uuid = "08bea8e3-14fc-48f5-84be-51436acd379c"
+authors = ["Genetic Circuit Mutation Simulator Contributors"]
+version = "0.1.0"
+
+[deps]
+JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
+Lux = "b2108857-7c20-44ae-9111-449ecde12c47"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Optimization = "7f7a1694-90dd-40f0-9382-eb1efda571ba"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+OptimizationOptimisers = "42dfb2eb-d2b4-4451-abcd-913932933ac1"
+Optimisers = "3bd65402-5787-11e9-1adc-39752487f4e2"
+OrdinaryDiffEq = "1dea7af3-3e70-54e6-95c3-0bf5283fa5ed"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+PythonCall = "6099a3de-0909-46bc-b1f4-468b9a2dfc0d"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+SciMLSensitivity = "1ed8b502-d754-442c-8d5d-10ac956f44a1"
+Setfield = "efcf1570-3423-57d1-acb7-fd33fddbac46"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+StochasticDiffEq = "789caeaf-c7a9-5a7d-9973-96adeb23e2a0"
+Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
+
+[weakdeps]
+BifurcationKit = "0f109fa4-8a5d-4b75-95aa-f515264e7665"
+
+[compat]
+BifurcationKit = "0.3, 0.4"
+JSON3 = "1"
+Lux = "1"
+Optimization = "3, 4"
+OptimizationOptimJL = "0.3, 0.4"
+OptimizationOptimisers = "0.3, 0.4"
+Optimisers = "0.3, 0.4"
+OrdinaryDiffEq = "6"
+PythonCall = "0.9"
+SciMLBase = "2"
+SciMLSensitivity = "7"
+StochasticDiffEq = "6"
+Zygote = "0.6"
+julia = "1.11, 1.12"
+
+[extras]
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+BifurcationKit = "0f109fa4-8a5d-4b75-95aa-f515264e7665"
+SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test", "SafeTestsets", "Aqua", "BifurcationKit"]

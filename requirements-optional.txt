@@ -1,0 +1,4 @@
+# Optional RoadRunner backends and sensitivity analysis
+tellurium>=2.2.0
+libroadrunner>=2.0.0
+SALib>=1.4.0

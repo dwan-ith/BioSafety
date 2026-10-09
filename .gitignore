@@ -1,0 +1,43 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.cache/
+
+# Julia package caches & pixi
+.CondaPkg/
+.pixi/
+**/.CondaPkg/
+**/.pixi/
+
+# Generated simulation artifacts
+validation_output/
+results/
+*.csv
+robustness_summary.json
+failure_heatmap.png
+failure_distribution.png
+pytest_output.txt
+
+# Scratch and test logs
+*.log
+scratch/
+
+# Julia: don't commit the auto-generated manifest for the library project
+# (CI regenerates it from Project.toml + [compat]).
+diffsim/julia/Manifest.toml
+
+# Local Julia depot noise
+*.jl.cov
+*.jl.mem
+
+# Virtual environments
+.venv/
+env/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

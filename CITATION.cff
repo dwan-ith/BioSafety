@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Genetic Circuit Mutation Simulator"
+version: 0.3.0
+date-released: 2026-09-11
+license: MIT
+repository-code: "https://github.com/anomalyco/opencode"
+keywords:
+  - synthetic-biology
+  - toggle-switch
+  - differentiable-simulation
+  - universal-differential-equations
+  - bifurcation-analysis
+authors:
+  - family-names: "Contributors"
+    given-names: "Genetic Circuit Mutation Simulator"
+preferred-citation:
+  type: article
+  authors:
+    - family-names: Gardner
+      given-names: Timothy S.
+    - family-names: Cantor
+      given-names: Charles R.
+    - family-names: Collins
+      given-names: James J.
+  title: "Construction of a genetic toggle switch in Escherichia coli"
+  journal: Nature
+  volume: 403
+  start: 339
+  end: 342
+  year: 2000
+  doi: "10.1038/35002131"

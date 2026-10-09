@@ -1,0 +1,23 @@
+---
+name: Bug report
+description: Something is broken or misbehaving
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Expected vs. actual behavior, with commands and outputs.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Smallest CLI command or script that reproduces the issue.
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: OS, Python version, Julia version (if the bridge is involved).
+---
