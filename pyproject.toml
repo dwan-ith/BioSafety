@@ -27,10 +27,9 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 toggle-sim = "main:main"
 toggle-ml = "toggle_ml:main"
-toggle-sciml = "main_sciml:main"
 
 [tool.setuptools.packages.find]
-include = ["mutation_engine*", "mapping*", "simulation*", "analysis*", "visualization*", "diffsim*", "sciml*", "circuits*"]
+include = ["mutation_engine*", "mapping*", "simulation*", "analysis*", "visualization*", "diffsim*", "circuits*"]
 
 [tool.pytest.ini_options]
 cache_dir = ".cache/pytest"

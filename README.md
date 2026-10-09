@@ -1,256 +1,331 @@
 # Genetic Circuit Mutation Simulator
 
-A reproducible Monte Carlo model for exploring how small sequence changes can alter the phenotype of a two-gene mutual-repression toggle switch.
+A biophysical modeling and scientific machine learning (SciML) platform for simulating, analyzing, and learning mutational impacts on synthetic genetic circuits.
 
-The simulator connects four layers:
+The platform centers on the canonical Gardner–Collins mutual-repression toggle switch, coupling nucleotide-level sequence mutations with biophysical parameter mapping, deterministic/stochastic dynamical systems, universal differential equations (UDEs), adjoint sensitivity analysis, and continuation-based bifurcation theory.
 
-1. annotated synthetic DNA and sampled substitutions/insertions/deletions;
-2. heuristic sequence-to-parameter effects for promoters, RBSs, CDSs, and operators;
-3. deterministic ODE or optional stochastic SSA dynamics from two initial states; and
-4. phenotype classification and uncertainty-aware robustness summaries.
+---
 
-This is an exploratory model, not a calibrated predictor of organismal fitness, containment failure, or experimental biosafety risk. Its sequence-to-parameter maps are transparent heuristics and should be replaced or calibrated with construct-specific measurements for research claims.
+## Architecture Overview
 
-## What was made rigorous
+The simulator connects five coordinated layers across Python and native Julia:
 
-- The default reference circuit is verified as bistable before mutant robustness is reported.
-- Promoter and RBS effects are normalized to the corresponding wild-type sequence. A region therefore has a 1.0× effect when unchanged.
-- Indels are coordinate-safe: deletions cannot cross annotations or consume another selected mutation site, and downstream region extraction accounts for coordinate shifts.
-- A region with several mutations is scored once from its final sequence, rather than compounding the same combined score once per mutation.
-- Both generated CDSs are complete open reading frames. CDS scoring distinguishes start loss, premature stop, stop loss, frameshift, in-frame indel, missense, and silent outcomes.
-- Randomness is local and seed `0` is valid. The wild-type sequence, mutations, and mapping results reproduce from `--seed`.
-- Stochastic analysis uses independent high-A and high-B ensembles instead of copying one ensemble into both classifier inputs.
-- Robustness output includes a 95% Wilson interval and attributes multi-hit variants to every affected region and mutation type.
+```text
+                     Synthetic DNA Sequence
+               [Promoters | RBSs | CDSs | Operators]
+                               │
+                               ▼
+                    Mutation Engine (Python & Julia)
+           [Substitutions, Coordinate-Safe Indels, Multi-Hit]
+                               │
+                               ▼
+                   Biophysical Mapping Layer
+       [PWM Promoters, Shine-Dalgarno RBS, Codon CDS, Operators]
+                               │
+                               ▼
+               Dynamical Simulation & SciML Core
+ ┌─────────────────────────────────────────────────────────────┐
+ │ Deterministic ODEs (SciPy / OrdinaryDiffEq.jl Rodas5P/Tsit5)│
+ │ Stochastic Dynamics (Gillespie SSA / Chemical Langevin SDE) │
+ │ Universal Differential Equations (Lux.jl Neural ODEs)       │
+ │ Adjoint Parameter Estimation (SciMLSensitivity.jl)          │
+ │ Bifurcation & Continuation (Sequential & Pseudo-Arclength)  │
+ └─────────────────────────────────────────────────────────────┘
+                               │
+                               ▼
+                 Phenotype & Sensitivity Analysis
+ [Two-Start Bistability | Wilson Score CIs | PRCC | Morris | Sobol | SBML]
+```
+
+1. **Mutation Engine**: Generates synthetic DNA cassettes and introduces user-configured substitutions, insertions, and deletions with coordinate-safe tracking and multi-hit handling.
+2. **Biophysical Sequence-to-Parameter Mapping**: Translates sequence perturbations into kinetic parameters (`tx_*`, `tl_*`, `Kd`, `n`) using PWMs, spacing thermodynamics proxies, codon consequence logic, and operator binding affinities.
+3. **Simulation Engines**:
+   - **Deterministic**: Two-start ODE solvers testing for bistable attractor separation with automatic stiffness detection (`Rodas5P` / `Tsit5` / `scipy.integrate`).
+   - **Stochastic**: Chemical Langevin Equation (CLE) SDE ensembles (`StochasticDiffEq.jl`) and Gillespie Direct Stochastic Simulation Algorithms (SSA).
+4. **Scientific Machine Learning (SciML)**:
+   - **Universal Differential Equations (UDE)**: Embeds neural networks (`Lux.jl`) directly into the toggle switch differential equations to discover unmodeled regulatory kinetics from mutant time-courses.
+   - **Parameter Estimation**: Formulates inverse problems with adjoint sensitivity gradients (`SciMLSensitivity.jl`) and multi-start optimizers (Adam → L-BFGS) to infer underlying kinetic rates from observations.
+   - **Numerical Continuation & Bifurcation**: Identifies saddle-node fold points and maps two-parameter bistability boundaries.
+5. **Phenotypic Classification & Global Sensitivity**:
+   - Robustness scoring with 95% Wilson score confidence intervals and attribution across failure modes.
+   - Global sensitivity analysis via Latin Hypercube Sampling (LHS), Partial Rank Correlation Coefficients (PRCC), Morris screening, and Sobol variance decomposition.
+   - Standardized SBML Level 3 Version 2 XML export.
+
+---
+
+## Mathematical & Biophysical Model
+
+### Dynamical Equations
+
+The mutual-repression toggle switch is governed by the two-gene coupled ODE system:
+
+$$\frac{d[\text{mRNA}_A]}{dt} = \text{tx}_A \cdot \frac{K_d^n}{K_d^n + [\text{Protein}_B]^n} + \text{leakiness} - \text{deg}_{\text{mRNA}} \cdot [\text{mRNA}_A]$$
+
+$$\frac{d[\text{mRNA}_B]}{dt} = \text{tx}_B \cdot \frac{K_d^n}{K_d^n + [\text{Protein}_A]^n} + \text{leakiness} - \text{deg}_{\text{mRNA}} \cdot [\text{mRNA}_B]$$
+
+$$\frac{d[\text{Protein}_A]}{dt} = \text{tl}_A \cdot [\text{mRNA}_A] - \text{deg}_{\text{protein}} \cdot [\text{Protein}_A]$$
+
+$$\frac{d[\text{Protein}_B]}{dt} = \text{tl}_B \cdot [\text{mRNA}_B] - \text{deg}_{\text{protein}} \cdot [\text{Protein}_B]$$
+
+### Reference Parameters
+
+| Parameter | Symbol | Nominal Value | Allowed Bounds | Biological Meaning |
+|---|---|---:|---:|---|
+| `tx_A`, `tx_B` | $v_{\text{tx}}$ | 1.0 | $10^{-4}$ – $10^2$ | Maximal transcription rate |
+| `tl_A`, `tl_B` | $v_{\text{tl}}$ | 1.0 | $10^{-4}$ – $10^2$ | Maximal translation rate |
+| `Kd` | $K_d$ | 1.0 | $10^{-3}$ – $10^3$ | Repression binding affinity constant |
+| `n` | $n$ | 2.0 | 1.0 – 6.0 | Hill cooperativity coefficient |
+| `leakiness` | $\beta_0$ | $10^{-4}$ | 0.0 – 1.0 | Basal promoter leakiness |
+| `deg_mRNA` | $\gamma_m$ | 0.1 | $10^{-3}$ – 1.0 | mRNA degradation rate |
+| `deg_protein` | $\gamma_p$ | 0.01 | $10^{-4}$ – 0.5 | Protein degradation rate |
+
+---
+
+## Sequence-to-Parameter Mapping
+
+Mutations introduced into synthetic regulatory sequences perturb dynamical parameters via biophysical models normalized against the wild-type reference:
+
+| Region | Biophysical Model | Parameter Impact |
+|---|---|---|
+| **Promoter** | Position Weight Matrix (PWM) scoring against $\sigma^{70}$ consensus elements ($-35$ and $-10$ boxes) with spacer distance penalty (optimal 17 bp). | Relative mutant/wild-type score scales transcription rate `tx_*`. |
+| **RBS** | Core Shine–Dalgarno consensus matching, spacer distance to AUG start codon (optimal 5–9 nt), and AU-content proxy for mRNA secondary structure. | Relative mutant/wild-type score scales translation rate `tl_*`. |
+| **CDS** | Full codon-reading-frame analysis distinguishing start codon loss, premature stop (nonsense), stop codon loss, frameshifting indels, in-frame indels, missense substitutions, and synonymous mutations. | Protein activity factor scales functional output and effective expression. |
+| **Operator** | Sequence mismatch scoring against repressor binding motifs. | Scales effective dissociation constant `Kd` and cooperativity `n`. |
+
+---
+
+## Phenotype & Robustness Classification
+
+For each mutant variant, a **two-start initial value protocol** tests for history-dependent attractor convergence:
+- **High-A condition**: Initial state $[\text{mRNA}_A=1.0, \text{mRNA}_B=0.0, A=10.0, B=0.01]$
+- **High-B condition**: Initial state $[\text{mRNA}_A=0.0, \text{mRNA}_B=1.0, A=0.01, B=10.0]$
+
+Endpoints are categorized into a hierarchical taxonomy of phenotypic modes:
+
+1. **Bistable (`bistable`)**: Two distinct, stable steady states are maintained with high expression of one repressor and low expression of the other.
+2. **Monostable A (`monostable_A`)**: Both initial trajectories converge to a high-A / low-B state.
+3. **Monostable B (`monostable_B`)**: Both initial trajectories converge to a high-B / low-A state.
+4. **Dead Switch (`dead_switch`)**: Both repressors remain below detection thresholds ($<0.1$) due to severe expression or binding failure.
+5. **Leaky / Loss of Bistability (`leaky` / `loss_of_bistability`)**: Circuit expresses both repressors simultaneously without clear mutually exclusive states.
+6. **Unstable (`unstable`)**: System fails to converge or exhibits sustained oscillations.
+7. **Simulation Failed (`simulation_failed`)**: Numerical solver divergence or unphysical states.
+
+Robustness is summarized with asymmetric 95% Wilson score confidence intervals for finite-sample precision.
+
+---
+
+## Differentiable Simulation & SciML Core
+
+The platform provides a dual architecture: a Python orchestration layer and a fully self-contained Julia package (`GeneticToggle.jl`).
+
+| Capability | Backend | Features |
+|---|---|---|
+| **Stiff ODE Solving** | `OrdinaryDiffEq.jl` / `scipy` | Automatic stiffness detection (`Rodas5P` / `Tsit5`), two-start protocol, multi-threaded `EnsembleProblem`. |
+| **SDE Chemical Langevin** | `StochasticDiffEq.jl` | Fast continuous-state molecular noise simulation via CLE ensembles. |
+| **Universal Differential Equations** | `Lux.jl` + `SciMLSensitivity.jl` | Neural networks replace empirical Hill functions to reconstruct unknown regulatory interactions. |
+| **Adjoint Parameter Estimation** | `SciMLSensitivity.jl` | Adjoint sensitivity gradients and multi-start optimization (Adam → L-BFGS) recovering parameters from observations. |
+| **Bifurcation & Continuation** | Sequential Newton + Pseudo-Arclength | Detects fold (saddle-node) bifurcations and tracks 1D/2D bistability curves. |
+| **Global Sensitivity** | Native Julia / `SALib` | Latin Hypercube Sampling (LHS), Partial Rank Correlation Coefficients (PRCC), Morris screening, and Sobol variance analysis. |
+| **Standardized SBML** | `SBML.jl` / `diffsim.sbml` | Exports models to SBML Level 3 Version 2 for external verification in COPASI, BioModels, or Tellurium. |
+
+---
 
 ## Installation
 
-Python 3.10 or newer is recommended.
+### Prerequisites
+- Python 3.10+
+- Julia 1.10+ (optional but recommended for SciML features; auto-installed if needed via `juliaup`)
+
+### Python Setup
 
 ```bash
-python -m pip install -r requirements.txt
+# Core installation
+pip install -r requirements.txt
+
+# Development and testing dependencies
+pip install -r requirements-dev.txt
+
+# Differentiable simulation / SciML dependencies
+pip install -r requirements-ml.txt
 ```
 
-The core install includes the SciPy deterministic backend. For RoadRunner/Tellurium stochastic simulation and optional SALib analysis:
+### Julia Package Setup
+
+The Julia package resides in `diffsim/julia`:
 
 ```bash
-python -m pip install -r requirements-optional.txt
-```
-
-For development:
-
-```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-```
-
-For the Julia bridge and JAX-based tooling:
-
-```bash
-python -m pip install -r requirements-ml.txt
 julia --project=diffsim/julia -e 'using Pkg; Pkg.instantiate()'
 ```
 
-See `docs/installation.md` and `docs/version-support.md` for details.
+---
 
-## Quick start
+## Usage
+
+### 1. Python Standard Monte Carlo Pipeline (`main.py`)
+
+Run Monte Carlo mutation sweeps with deterministic ODEs or stochastic Gillespie SSA:
 
 ```bash
-# Reproducible deterministic run
+# Standard 1000-variant Monte Carlo sweep
 python main.py --n 1000 --seed 42 --output-dir results/baseline
 
-# Three mutations per variant
-python main.py --n 1000 --mutations-per-variant 3 --seed 42 \
-  --output-dir results/multi_hit
+# Multi-hit variants (e.g., 3 mutations per variant)
+python main.py --n 1000 --mutations-per-variant 3 --seed 42 --output-dir results/multi_hit
 
-# SSA ensemble: R runs from each of the two initial states per variant
-python main.py --n 100 --stochastic --stochastic-runs 50 --seed 42 \
-  --output-dir results/stochastic
+# Stochastic SSA ensemble (50 runs per state)
+python main.py --n 100 --stochastic --stochastic-runs 50 --seed 42 --output-dir results/stochastic
 ```
 
-The CLI prints the reference phenotype before the batch starts. If custom base parameters are not bistable, the run continues with an explicit warning because the resulting percentage is not robustness of a functional toggle.
+### 2. Python SciML & Differentiable Simulation CLI (`toggle_ml.py`)
 
-## Outputs
-
-Each run writes:
-
-- `results.csv`: variant mutations, all-hit region/type attribution, perturbed parameters, two-start steady states, classifier label, confidence, simulation status, and backend provenance;
-- `robustness_summary.json`: counts, percentages, robustness score, 95% Wilson interval, reference phenotype/steady states, and stratified mutation summaries;
-- `failure_heatmap.png`: failure-mode fractions by genomic region; and
-- `failure_distribution.png`: overall phenotype distribution.
-
-`region` and `mutation_type` remain first-hit compatibility columns. `mutation_regions` and `mutation_types` contain all hits and are used by the robustness analysis.
-
-## Model
-
-For gene A, with the symmetric equation for B:
-
-```text
-d(mRNA_A)/dt = tx_A * Kd^n / (Kd^n + B^n) + leakiness
-                 - deg_mRNA * mRNA_A
-dA/dt          = tl_A * mRNA_A - deg_protein * A
-```
-
-The reference parameters are:
-
-| Parameter | Default | Allowed range |
-|---|---:|---:|
-| `tx_A`, `tx_B` | 1.0 | 1e-4–1e2 |
-| `tl_A`, `tl_B` | 1.0 | 1e-4–1e2 |
-| `Kd` | 1.0 | 1e-3–1e3 |
-| `n` | 2.0 | 1–6 |
-| `leakiness` | 1e-4 | 0–1 |
-| `deg_mRNA` | 0.1 | fixed |
-| `deg_protein` | 0.01 | fixed |
-
-The smaller default leak term is intentional: at `0.01`, translation and degradation amplify basal transcription enough that the nominal reference converges to a symmetric monostable state. The CLI now records the reference check in every summary.
-
-## Sequence-to-parameter mapping
-
-| Region | Current approximation | Parameter effect |
-|---|---|---|
-| Promoter | best σ70 −35/−10 PWM match plus spacer score | mutant/wild-type `tx_*` ratio |
-| RBS | Shine–Dalgarno match, start spacing, and AU-content proxy | mutant/wild-type `tl_*` ratio |
-| CDS | codon-aware consequence rules | protein activity applied to `tx_*` and `tl_*` |
-| Operator | mismatch count relative to the original operator | `Kd` and `n` multipliers |
-
-The relative normalization is important because experimental promoter activity is commonly reported relative to a reference, and RBS activity is strongly context-dependent. The promoter and RBS functions remain simplified: they do not model the complete transcription-initiation energy landscape, RNA folding, standby sites, or coding-sequence context.
-
-## Phenotype classification
-
-The deterministic classifier follows this order:
-
-1. backend failure;
-2. sustained oscillation screen in either late trajectory;
-3. failure to converge;
-4. no expression;
-5. separated high-A and high-B attractors;
-6. excessive off/on expression within those attractors; and
-7. loss of bistability.
-
-Leakiness is only assigned when two separated states exist. A monostable state with both proteins high is classified as loss of bistability, avoiding overlapping labels.
-
-## Interpretation limits
-
-- Mutation-type options are relative sampling weights conditioned on the requested number of mutations; they are not per-generation mutation rates.
-- The default sequence is synthetic and schematic, not an experimentally validated construct.
-- PWM and mismatch rules capture directionally useful sequence logic but are not quantitative free-energy models.
-- Applying CDS activity to both transcription and translation is a coarse proxy for combined loss of protein output and possible transcript destabilization.
-- ODE concentrations are arbitrary units. SSA is only physically interpretable after rates, volumes, and molecule counts are calibrated consistently.
-- Monte Carlo variants are independent under the sampling model. The Wilson interval quantifies finite-sample uncertainty, not biological model discrepancy.
-- Multi-hit region summaries are descriptive attribution: they do not identify the causal mutation when several sites change together.
-
-## Differentiable simulation toolkit
-
-This project pairs the Python Monte Carlo pipeline with Julia
-differential-equation tooling (stiff ODE/SDE solvers, adjoint sensitivity,
-neural ODEs, numerical continuation) — an independent implementation using
-standard community packages, with no affiliation to any single organization:
-
-| Capability | Backend | Description |
-|---|---|---|
-| **Stiff-Aware ODE Solver** | OrdinaryDiffEq.jl (Rodas5P / Tsit5) | Automatic stiffness detection, two-start protocol, and ensemble parallel execution |
-| **Universal Differential Equations (UDE)** | Lux.jl + adjoint sensitivity | Hybrid physics-informed neural network learning missing repression terms from mutant data |
-| **Parameter Estimation (Inverse Problem)** | adjoint sensitivity (InterpolatingAdjoint) | Multi-start Adam → LBFGS optimization recovering kinetic rates from observed trajectories |
-| **Bifurcation & Continuation** | sequential Newton continuation (+ pseudo-arclength refinement when available) | Fold bifurcations and 2D bistability boundaries |
-| **Stochastic SDEs** | StochasticDiffEq.jl (Chemical Langevin) | Ensemble SDE simulation orders of magnitude faster than serial SSA for large counts |
-
-Every Julia-backed capability includes a pure-Python fallback (`scipy`, `numpy`) ensuring testability across all platforms and environments. The Python fallbacks are real numerics (LSODA with analytic Jacobian, Euler–Maruyama CLE, Hill-fit UDE surrogate, Newton + eigenvalue continuation) — not synthetic placeholders. See `docs/version-support.md` for the Julia support matrix.
-
-### ML CLI (`toggle_ml.py`)
+The extended CLI provides subcommands for neural ODEs, inverse problems, and bifurcation tracking:
 
 ```bash
-# 1. Run Monte Carlo simulation with stiff ODE solver
-python toggle_ml.py monte-carlo --n 1000 --seed 42
+# Monte Carlo simulation with Julia DifferentialEquations.jl backend
+python toggle_ml.py monte-carlo --n 500 --seed 42
 
-# 2. Train Universal Differential Equation (UDE) on mutant data
-python toggle_ml.py ude-train --epochs 200 --hidden 16
+# Train Universal Differential Equation (UDE) on mutant trajectories
+python toggle_ml.py ude-train --epochs 200 --hidden 16 --output-dir results/ude
 
-# 3. Inverse problem: recover kinetic parameters from observed timecourses
-python toggle_ml.py estimate-params --starts 6
+# Inverse problem: recover parameters from time-course data
+python toggle_ml.py estimate-params --starts 6 --output-dir results/estimation
 
-# 4. Continuation-based bifurcation analysis along tx_A
-python toggle_ml.py bifurcation --param-x tx_A --start 0.1 --end 8.0
+# Continuation-based bifurcation scan along tx_A
+python toggle_ml.py bifurcation --param-x tx_A --start 0.1 --end 8.0 --steps 50
 
-# 5. Global sensitivity (LHS + PRCC; Sobol via SALib when installed)
-python toggle_ml.py sensitivity --n 256 --seed 42
+# Global sensitivity analysis (LHS + PRCC, Morris, or Sobol)
+python toggle_ml.py sensitivity --method prcc --n 256 --seed 42
 
-# 6. Export SBML Level 3 for BioModels / RoadRunner / COPASI interop
-python toggle_ml.py sbml-export --output-dir ./results
+# Export model to SBML Level 3 Version 2 XML
+python toggle_ml.py sbml-export --output-dir results/sbml
 
-# 7. Full end-to-end differentiable-simulation pipeline
+# Run end-to-end integrated pipeline
 python toggle_ml.py full-pipeline --n 100 --epochs 150 --seed 42
 ```
 
-### Julia package (`diffsim/julia`)
+### 3. Native Julia CLI (`diffsim/julia/cli.jl`)
 
-The directory `diffsim/julia` is a registrable Julia package, **GeneticToggle**
-(`Project.toml` with UUID, `[compat]`, `[extras]`/`test` targets):
-
-```text
-diffsim/julia/
-├── Project.toml            # GeneticToggle 0.1.0 — deps + compat
-├── src/GeneticToggle.jl    # ToggleParams, toggle_rhs!, ODEProblem builders
-├── toggle_ode.jl           # toggle_two_start / toggle_ensemble / toggle_sde_ensemble (JSON bridge)
-├── ude_model.jl            # neural-ODE UDE training + inference (Lux, loaded lazily)
-├── parameter_estimation.jl # adjoint-based inverse problem
-├── bifurcation_scan.jl     # sequential continuation + analytic Jacobian (+ optional PALC)
-└── test/runtests.jl        # Test + SafeTestsets + Aqua quality gates
-```
+The Julia package is fully self-contained and can be run without Python:
 
 ```bash
-julia --project=diffsim/julia -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+# Native Julia Monte Carlo simulation
+julia --project=diffsim/julia diffsim/julia/cli.jl monte-carlo --n 100 --seed 42
+
+# Native Julia Global Sensitivity Analysis (PRCC, Morris, Sobol)
+julia --project=diffsim/julia diffsim/julia/cli.jl sensitivity --method prcc --n 64
+
+# Native Julia 1D bifurcation scan
+julia --project=diffsim/julia diffsim/julia/cli.jl bifurcation --param tx_A --start 0.1 --end 10.0
+
+# Native Julia SBML export
+julia --project=diffsim/julia diffsim/julia/cli.jl sbml --output results/toggle.xml
 ```
 
-### Foundation-readiness checklist
+---
 
-- [x] MIT license, `CITATION.cff`, `pyproject.toml`, CI (Python × Julia)
-- [x] Canonical equations in one place per language (`diffsim/model.py`, `src/GeneticToggle.jl`)
-- [x] Stiff-aware solvers with tolerances + retcode handling (Rodas5P/LSODA)
-- [x] Ensemble semantics (Python `diffsim/ensemble.py`, Julia ensemble SDE)
-- [x] Honest continuation (Newton/eigenvalue grid + PALC refinement when loadable)
-- [x] Adjoint sensitivity + multi-start Adam→LBFGS inverse problem
-- [x] Neural ODE with Lux + data-driven Python surrogate
-- [x] SBML export, LHS/PRCC + Sobol sensitivity, Aqua tests
-- [x] Governance (`CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`), `CHANGELOG.md`, `docs/`, `examples/`, `benchmarks/`
+## Testing & Quality Gates
 
-## Project layout
+The test suite validates correctness across both Python and Julia stacks:
+
+```bash
+# Run full Python test suite
+pytest -q
+
+# Run full Julia test suite
+julia --project=diffsim/julia diffsim/julia/test/runtests.jl
+```
+
+---
+
+## Repository Structure
 
 ```text
-diffsim/           differentiable-simulation bridge (JuliaBridge, UDE, parameter estimation, bifurcation)
-  ├── julia/       registrable GeneticToggle.jl package + JSON bridge files
-  │   ├── src/GeneticToggle.jl
-  │   └── test/runtests.jl
-  ├── model.py          # canonical ToggleParams / RHS / Jacobian (single source of truth)
-  ├── julia_bridge.py
-  ├── ude_trainer.py
-  ├── parameter_estimator.py
-  ├── bifurcation.py
-  ├── sensitivity.py    # LHS/PRCC + Sobol global sensitivity
-  ├── ensemble.py       # ensemble-style parallel Monte Carlo
-  └── sbml.py           # SBML Level 3 export
-sciml/             deprecated alias of diffsim/ (removed in 0.4.0)
-mutation_engine/   mutation records, annotations, and coordinate-safe edits
-mapping/           promoter, RBS, CDS, and operator effect models
-simulation/        Julia ODE/SDE, SciPy, and RoadRunner backends
-analysis/          phenotype classification, robustness, and ML analysis pipeline
-visualization/     heatmaps and time-course plotting
-tests/             smoke, integration, and bridge unit tests
-docs/              installation, quickstart, API, Julia, version support
-examples/          runnable scripts (Monte Carlo, bifurcation, UDE, Julia smoke)
-benchmarks/        backend timing harness
-main.py            standard command-line Monte Carlo pipeline
-toggle_ml.py       extended differentiable-simulation command-line interface
+├── .github/
+│   └── workflows/
+│       └── ci.yml               # Multi-version CI matrix for Python and Julia
+├── analysis/                    # Phenotypic classification, robustness metrics, ML pipeline
+│   ├── failure_classifier.py    # Multi-mode steady-state classifier
+│   ├── ml_analysis.py           # Comprehensive SciML analysis pipeline
+│   ├── robustness_metrics.py    # Wilson score intervals & failure attribution
+│   └── sensitivity.py           # Python sensitivity calculations
+├── benchmarks/                  # Execution benchmarks across solvers and backends
+│   └── benchmark.py
+├── circuits/                    # Model definitions in Antimony format
+│   └── toggle_switch.ant
+├── diffsim/                     # Differentiable simulation & SciML package
+│   ├── bifurcation.py           # Continuation and bifurcation wrapper
+│   ├── ensemble.py              # Parallel ensemble simulations
+│   ├── julia/                   # Standalone Julia package (GeneticToggle.jl)
+│   │   ├── Project.toml         # Julia dependencies and compat specifications
+│   │   ├── cli.jl               # Native Julia command-line interface
+│   │   ├── toggle_ode.jl        # DifferentialEquations.jl ODE and SDE bridge
+│   │   ├── ude_model.jl         # Lux.jl neural network embedded UDE
+│   │   ├── parameter_estimation.jl # SciMLSensitivity adjoint optimizer
+│   │   ├── bifurcation_scan.jl  # Continuation algorithm
+│   │   ├── src/                 # Native Julia implementations
+│   │   │   ├── Analysis.jl      # Landscapes, Cohen's d, fold detection
+│   │   │   ├── BiophysicalMapping.jl # PWM, Shine-Dalgarno, and codon models
+│   │   │   ├── GeneticToggle.jl # Core package aggregator and exports
+│   │   │   ├── MonteCarlo.jl    # Multi-threaded native Monte Carlo
+│   │   │   ├── PhenotypeClassifier.jl # Steady-state classification
+│   │   │   ├── SBML.jl          # SBML Level 3 exporter
+│   │   │   ├── Sensitivity.jl   # LHS, PRCC, Morris, Sobol
+│   │   │   ├── SequenceMutator.jl # Cassette generation & indels
+│   │   │   └── Visualization.jl # Terminal ASCII plots and tables
+│   │   └── test/                # Julia test suite (runtests.jl, heavy_tests.jl)
+│   ├── julia_bridge.py          # Python <-> Julia runtime bridge (juliacall/PythonCall)
+│   ├── model.py                 # Canonical model definitions and Jacobians
+│   ├── parameter_estimator.py   # Python parameter estimation interface
+│   ├── sbml.py                  # Python SBML export wrapper
+│   ├── sensitivity.py           # Global sensitivity wrapper
+│   └── ude_trainer.py           # Python UDE training interface
+├── docs/                        # Detailed documentation guides
+│   ├── api.md
+│   ├── index.md
+│   ├── installation.md
+│   ├── julia.md
+│   ├── quickstart.md
+│   └── version-support.md
+├── examples/                    # Runnable demonstration scripts
+│   ├── 01_monte_carlo.py
+│   ├── 02_bifurcation.py
+│   ├── 03_ude_surrogate.py
+│   └── smoke_julia.jl
+├── mapping/                     # Sequence-to-parameter biophysical mappings
+│   ├── cds_mapping.py           # ORF consequences & translation effects
+│   ├── promoter_mapping.py      # PWM scoring & spacing penalties
+│   └── rbs_mapping.py           # Shine-Dalgarno & AU-content scoring
+├── mutation_engine/             # DNA sequence generator and mutation logic
+│   ├── mutation_types.py        # Mutation, region, and rate data structures
+│   └── sequence_mutator.py      # Substitution, insertion, deletion engine
+├── simulation/                  # ODE and SSA simulation backends
+│   ├── deterministic.py         # Multi-backend ODE runner
+│   └── stochastic.py            # Gillespie SSA and Chemical Langevin runner
+├── tests/                       # Python test suite
+├── visualization/               # Plotting and summary charts
+├── CHANGELOG.md                 # Version history and migration notes
+├── CITATION.cff                 # Citation metadata
+├── LICENSE                      # MIT License
+├── pyproject.toml               # Python package configuration
+├── requirements.txt             # Core Python dependencies
+├── requirements-ml.txt          # SciML and Julia bridge dependencies
+├── main.py                      # Core Monte Carlo CLI entry point
+└── toggle_ml.py                 # SciML & differentiable simulation CLI entry point
 ```
 
-## Scientific basis
+---
 
-- Gardner, Cantor, and Collins introduced the mutually inhibitory synthetic toggle and the conditions for bistability: [Nature 403, 339–342 (2000)](https://doi.org/10.1038/35002131).
-- Salis, Mirsky, and Voigt showed that bacterial translation initiation depends on multiple energetic terms and sequence context, motivating the RBS model's explicitly heuristic status: [Nature Biotechnology 27, 946–950 (2009)](https://doi.org/10.1038/nbt.1568).
-- Experimental σ70 promoter libraries support the importance of −10/−35 elements, near-17-bp spacing, and surrounding sequence context: [Nucleic Acids Research 39, 1131–1141 (2011)](https://doi.org/10.1093/nar/gkq810) and [BMC Biology 19, 253 (2021)](https://doi.org/10.1186/s12915-021-01163-1).
-- Kinney and colleagues demonstrated quantitative sequence–function inference for the *E. coli* lac regulatory region, illustrating why calibrated energy matrices are preferable to a universal per-mismatch factor: [PNAS 107, 9158–9163 (2010)](https://doi.org/10.1073/pnas.1004290107).
-- The optional stochastic backend follows the stochastic simulation framework of [Gillespie, J. Phys. Chem. 81, 2340–2361 (1977)](https://doi.org/10.1021/j100540a008).
-- The reported binomial interval uses the Wilson score method described by the [NIST/SEMATECH handbook](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm).
+## Scientific Basis
+
+- Gardner, T. S., Cantor, C. R. & Collins, J. J. Construction of a genetic toggle switch in *Escherichia coli*. *Nature* **403**, 339–342 (2000). [doi:10.1038/35002131](https://doi.org/10.1038/35002131)
+- Salis, H. M., Mirsky, E. A. & Voigt, C. A. Automated design of synthetic ribosome binding sites to control protein expression. *Nat. Biotechnol.* **27**, 946–950 (2009). [doi:10.1038/nbt.1568](https://doi.org/10.1038/nbt.1568)
+- Brewster, R. C. et al. The transcription factor titration effect dictates level of gene expression. *Cell* **156**, 1312–1323 (2014). [doi:10.1016/j.cell.2014.02.022](https://doi.org/10.1016/j.cell.2014.02.022)
+- Rackauckas, C. et al. Universal Differential Equations for Scientific Machine Learning. *arXiv:2001.04385* (2020). [doi:10.48550/arXiv.2001.04385](https://doi.org/10.48550/arXiv.2001.04385)
+- Gillespie, D. T. Exact stochastic simulation of coupled chemical reactions. *J. Phys. Chem.* **81**, 2340–2361 (1977). [doi:10.1021/j100540a008](https://doi.org/10.1021/j100540a008)
+- Wilson, E. B. Probable inference, the law of succession, and statistical inference. *J. Am. Stat. Assoc.* **22**, 209–212 (1927). [doi:10.1080/01621459.1927.10502953](https://doi.org/10.1080/01621459.1927.10502953)
+
+---
 
 ## License
 
-MIT
+This project is licensed under the [MIT License](LICENSE).
